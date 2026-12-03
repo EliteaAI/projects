@@ -14,9 +14,7 @@
 
 from sqlalchemy import Column, Integer, String, DateTime
 
-from tools import db, db_tools, rpc_tools, MinioClient, data_tools
-
-from .project import Project
+from tools import db, db_tools, rpc_tools, data_tools
 
 
 class Statistic(db_tools.AbstractBaseMixin, db.Base, rpc_tools.RpcMixin):
@@ -33,16 +31,3 @@ class Statistic(db_tools.AbstractBaseMixin, db.Base, rpc_tools.RpcMixin):
     public_pool_workers = Column(Integer, unique=False, default=0)
     ui_performance_test_runs = Column(Integer, unique=False, default=0)
     tasks_executions = Column(Integer, unique=False, default=0)
-
-    def to_json(self, exclude_fields: tuple = ()) -> dict:
-        json_dict = super().to_json()
-        project = Project.query.get_or_404(json_dict["project_id"])
-        minio_client = MinioClient(project=project)
-        buckets_list = minio_client.list_bucket()
-        storage_space = 0
-        for bucket in buckets_list:
-            for file in minio_client.list_files(bucket):
-                storage_space += file["size"]
-        json_dict["storage_space"] = round(storage_space/1000000, 2)
-        json_dict["tasks_count"] = self.rpc.call.tasks_count(project_id=project.id)
-        return json_dict
