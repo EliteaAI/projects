@@ -139,12 +139,18 @@ class ProjectAPI(api_tools.APIModeHandler):
         mcp_tool=True,
         mcp_description="Use this tool to list the projects the current user can access, with optional pagination (offset, limit) and name search. It returns each project's id, name, and metadata — the ids other Elitea tools need. Do not use it to create, modify, or delete projects. Read-only.",
         available_to_users=True,
+        # The framework supplies the handler's mode. Listing needs no project ID.
+        path_suffix_override="<string:mode>",
+        parameters=[
+            {"name": "offset", "in": "query", "schema": {"type": "integer"},
+             "description": "Pagination offset."},
+            {"name": "limit", "in": "query", "schema": {"type": "integer"},
+             "description": "Number of projects to return."},
+            {"name": "search", "in": "query", "schema": {"type": "string"},
+             "description": "Filter projects by name."},
+        ],
     )
-    @auth.decorators.check_api({
-        "permissions": ["projects.projects.project.view"],
-        "recommended_roles": {
-            "default": {"admin": True, "viewer": True, "editor": True},
-        }})
+    # list_user_projects scopes this listing to the caller's memberships.
     @api_tools.endpoint_metrics
     def get(self, **kwargs) -> tuple[dict, int] | tuple[list, int]:
         user_id = auth.current_user().get("id")

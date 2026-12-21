@@ -15,7 +15,12 @@ class API(Resource):
     def __init__(self, module):
         self.module = module
 
-    @auth.decorators.check_api(["projects.projects.project.view"])
+    @auth.decorators.check_api({
+        "permissions": ["projects.projects.project.view"],
+        "recommended_roles": {
+            "default": {"admin": True, "viewer": True, "editor": True},
+        },
+    })
     def get(self, project_id: int):
         project = Project.query.get_or_404(project_id)
         args = request.args
