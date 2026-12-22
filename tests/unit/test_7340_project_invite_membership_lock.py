@@ -48,25 +48,34 @@ def invite_rpc():
         yield Session()
         call_order.append("unlock")
 
-    user = {"id": 7, "email": "Alice@example.com"}
+    users = [{"id": 7, "email": "Alice@example.com"}]
 
     def list_users():
         call_order.append("lookup")
-        return [user]
+        return users
+
+    def add_user(_email, *, audit_ctx):  # pylint: disable=W0613
+        assert not users, "Existing identity should not be recreated"
+        return 8
 
     auth = types.SimpleNamespace(
         list_users=list_users,
-        add_user=lambda _email: pytest.fail("Existing identity should not be recreated"),
+        add_user=add_user,
+        add_user_provider=lambda *_a: None,
+        add_user_group=lambda *_a: None,
     )
 
     def get_members(project_id):
         call_order.append("check")
         return list(project_members)
 
+    grantable_roles = {"viewer", "admin"}
+
     def add_member(project_id, user_id, roles, *, audit_ctx):
         assert audit_ctx == AUDIT_CTX
         call_order.append(("add", project_id, user_id, roles))
-        project_members.add(user_id)
+        if grantable_roles.intersection(roles):
+            project_members.add(user_id)
 
     rpc = types.SimpleNamespace(
         admin_get_users_ids_in_project=get_members,
@@ -90,6 +99,8 @@ def invite_rpc():
         ),
         call_order=call_order,
         project_members=project_members,
+        users=users,
+        grantable_roles=grantable_roles,
     )
 
 
@@ -105,6 +116,7 @@ def test_competing_invites_recheck_membership_under_the_project_lock(invite_rpc,
         "lock",
         "check",
         ("add", 10, 7, ["viewer"]),
+        "check",
         "unlock",
         "lookup",
         "lock",
@@ -116,6 +128,7 @@ def test_competing_invites_recheck_membership_under_the_project_lock(invite_rpc,
 @pytest.mark.parametrize("collision, already_member", [(False, False), (True, False), (True, True)])
 def test_identity_provisioning_precedes_lock_and_membership_is_checked(collision, already_member):
     call_order = []
+    project_members = {23} if already_member else set()
 
     def create_user(email, *, audit_ctx):
         assert audit_ctx == AUDIT_CTX
@@ -130,11 +143,12 @@ def test_identity_provisioning_precedes_lock_and_membership_is_checked(collision
 
     def get_members(project_id):
         call_order.append(("check", project_id))
-        return [23] if already_member else []
+        return list(project_members)
 
     def add_member(project_id, user_id, roles, *, audit_ctx):
         assert audit_ctx == AUDIT_CTX
         call_order.append(("add", project_id, user_id, roles))
+        project_members.add(user_id)
 
     class Query:
         def filter(self, *_args):
@@ -195,5 +209,30 @@ def test_identity_provisioning_precedes_lock_and_membership_is_checked(collision
     else:
         assert result["status"] == "ok"
         assert result["id"] == 23
-        expected.append(("add", 10, 23, ["viewer"]))
+        expected.extend([("add", 10, 23, ["viewer"]), ("check", 10)])
     assert call_order == expected
+
+
+@pytest.mark.parametrize("roles, named", [(["admin"], "admin"), (["no-such-role"], "no-such-role"), ([], "no roles")])
+def test_invite_that_grants_no_role_is_an_error(invite_rpc, roles, named):
+    invite_rpc.grantable_roles.discard("admin")
+
+    result = invite_rpc.run("alice@example.com", roles)
+
+    assert result["status"] == "error"
+    assert named in result["msg"]
+    assert "id" not in result
+
+
+@pytest.mark.parametrize("new_user, outcome", [(False, "was not added"), (True, "was created but not added")])
+def test_refused_invite_says_whether_the_account_was_created(invite_rpc, new_user, outcome):
+    if new_user:
+        invite_rpc.users.clear()
+
+    assert outcome in invite_rpc.run("alice@example.com", ["no-such-role"])["msg"]
+
+
+def test_invite_with_one_grantable_role_succeeds(invite_rpc):
+    invite_rpc.grantable_roles.discard("admin")
+
+    assert invite_rpc.run("alice@example.com", ["admin", "viewer"])["status"] == "ok"

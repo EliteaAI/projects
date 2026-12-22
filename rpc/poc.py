@@ -200,6 +200,14 @@ class RPC:
                     'email': user_email,
                 }
             rpc.admin_add_user_to_project(project_id, user_id, roles, audit_ctx=audit_ctx)
+            if user_id not in rpc.admin_get_users_ids_in_project(project_id):
+                outcome = 'was created but not added' if created else 'was not added'
+                return {
+                    'msg': f'user {user_email} {outcome} to project {project_id}: '
+                           f'none of the requested roles could be granted ({", ".join(roles) or "no roles"})',
+                    'status': 'error',
+                    'email': user_email,
+                }
 
         action = 'created and added' if created else 'added'
         return {
